@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Jonli Ovozli Chat</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background: #0b1219; color: #ffffff; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Kirish ekrani */
+    #loginScreen {
+      position: fixed; inset: 0; background: radial-gradient(circle at top, #182635 0%, #0b1219 100%);
+      display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 100;
+    }
+    .card {
+      background: #151e27; padding: 28px 22px; border-radius: 22px; width: 100%; max-width: 380px;
+      text-align: center; box-shadow: 0 16px 40px rgba(0,0,0,0.65); border: 1px solid #22303f;
+    }
+    .logo-circle {
+      width: 64px; height: 64px; border-radius: 50%; background: rgba(46, 166, 255, 0.15);
+      color: #2ea6ff; font-size: 30px; display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 14px; border: 1px solid rgba(46, 166, 255, 0.3);
+    }
+    .card h1 { font-size: 22px; margin-bottom: 6px; font-weight: 700; }
+    .card p { font-size: 13px; color: #8a99a8; margin-bottom: 20px; line-height: 1.4; }
+    .card input {
+      width: 100%; padding: 14px 16px; border-radius: 14px; border: 1px solid #2b3c4e;
+      background: #0b1219; color: #fff; font-size: 16px; outline: none; margin-bottom: 14px;
+    }
+    .card input:focus { border-color: #2ea6ff; }
+    .btn-join {
+      width: 100%; padding: 14px; border-radius: 14px; border: none;
+      background: linear-gradient(135deg, #2ea6ff 0%, #1b7fd1 100%);
+      color: #fff; font-size: 16px; font-weight: 700; cursor: pointer;
+    }
+    .btn-join:disabled { opacity: 0.6; cursor: wait; }
+
+    /* Alohida Admin kirish */
+    .admin-divider { margin: 18px 0 12px; border-top: 1px solid #22303f; }
+    .btn-admin-toggle {
+      background: transparent; border: 1px solid #2b3c4e; color: #8a99a8;
+      padding: 8px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    #adminLoginBox {
+      display: none; margin-top: 12px; background: #0f1720; padding: 14px;
+      border-radius: 14px; border: 1px solid #2b5278;
+    }
+    #adminLoginBox input { margin-bottom: 10px; border-color: #2ea6ff; text-align: center; }
+    .btn-admin-enter {
+      width: 100%; padding: 11px; border-radius: 10px; border: none; background: #00c853;
+      color: #0b1219; font-weight: 800; font-size: 14px; cursor: pointer;
+    }
+
+    /* Yuqori panel */
+    header {
+      background: #151e27; padding: 11px 12px; display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid #22303f; gap: 6px;
+    }
+    .room-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .live-badge {
+      background: #e53935; font-size: 10px; padding: 2px 6px; border-radius: 6px;
+      font-weight: 800; animation: pulseLive 1.5s infinite;
+    }
+    @keyframes pulseLive { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    .sub-info { font-size: 11px; color: #7f91a4; margin-top: 2px; }
+    .header-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    .hdr-btn {
+      background: #22303f; color: #e4ecf2; border: none; padding: 7px 9px; border-radius: 9px;
+      font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .hdr-btn.primary { background: #2b5278; color: #fff; }
+    .hdr-btn.danger { background: #e53935; color: #fff; }
+    .hdr-btn.exit { background: #37474f; color: #ff8a80; border: 1px solid rgba(255, 138, 128, 0.3); }
+
+    /* Ilovalar reklama banneri */
+    .promo-bar {
+      background: #1a2634; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; border-bottom: 1px solid #22303f; gap: 8px;
+    }
+    .promo-bar span { color: #8ab4f8; font-weight: 600; }
+    .promo-btn {
+      background: #2ea6ff; color: #0b1219; text-decoration: none; padding: 5px 12px;
+      border-radius: 8px; font-weight: 800; white-space: nowrap;
+    }
+
+    /* Ishtirokchilar ro'yxati */
+    #usersList {
+      flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px;
+    }
+    .user-row {
+      background: #151e27; padding: 11px 12px; border-radius: 15px; display: flex;
+      align-items: center; justify-content: space-between; border: 2px solid #1e2a38;
+      transition: all 0.15s ease; gap: 8px;
+    }
+    .user-row.speaking {
+      border-color: #00e676; background: #122923; box-shadow: 0 0 15px rgba(0, 230, 118, 0.15);
+    }
+    .user-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .avatar {
+      width: 42px; height: 42px; border-radius: 50%; background: #263849; display: flex;
+      align-items: center; justify-content: center; font-weight: 800; font-size: 17px; flex-shrink: 0;
+    }
+    .avatar.admin-av { background: linear-gradient(135deg, #2ea6ff, #00c853); color: #0b1219; }
+    .user-row.speaking .avatar { box-shadow: 0 0 0 3px #00e676; }
+    .user-meta { min-width: 0; }
+    .user-name {
+      font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .admin-tag {
+      background: #00e676; color: #0b1219; font-size: 9px; padding: 1px 5px;
+      border-radius: 4px; font-weight: 900; flex-shrink: 0;
+    }
+    .user-status { font-size: 11px; color: #7f91a4; margin-top: 2px; }
+    .user-row.speaking .user-status { color: #00e676; font-weight: 600; }
+    .user-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .mini-btn { border: none; padding: 6px 7px; border-radius: 7px; font-size: 10px; font-weight: 700; cursor: pointer; }
+    .btn-mute-user { background: rgba(255, 193, 7, 0.18); color: #ffd54f; }
+    .btn-kick-user { background: rgba(255, 112, 67, 0.2); color: #ffab91; }
+    .btn-ban-user { background: rgba(229, 57, 53, 0.28); color: #ff5252; }
+
+    /* Pastki mikrofon tugmasi */
+    footer {
+      background: #151e27; padding: 14px 16px 18px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 9px; border-top: 1px solid #22303f;
+    }
+    #micMainBtn {
+      width: 78px; height: 78px; border-radius: 50%; border: none; background: #263849;
+      color: #fff; font-size: 32px; cursor: pointer; display: flex; align-items: center;
+      justify-content: center; box-shadow: 0 8px 24px rgba(0,0,0,0.45); transition: all 0.2s;
+    }
+    #micMainBtn.active {
+      background: #00c853; box-shadow: 0 0 28px rgba(0, 200, 83, 0.65); transform: scale(1.06);
+    }
+    #micMainBtn.disabled { background: #2c353d; opacity: 0.5; cursor: not-allowed; }
+    #micHint { font-size: 13px; color: #8ab4f8; font-weight: 600; text-align: center; }
+
+    /* Modal oyna (Admin chiqish va Ogohlantirishlar uchun) */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none;
+      align-items: center; justify-content: center; padding: 20px; z-index: 200;
+    }
+    .modal-box {
+      background: #151e27; border: 1px solid #2b3c4e; border-radius: 20px; padding: 24px 20px;
+      width: 100%; max-width: 360px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.8);
+    }
+    .modal-box h3 { font-size: 19px; margin-bottom: 8px; }
+    .modal-box p { font-size: 13px; color: #90a4ae; margin-bottom: 18px; line-height: 1.45; }
+    .modal-btns { display: flex; flex-direction: column; gap: 10px; }
+    .modal-btn {
+      width: 100%; padding: 13px; border-radius: 12px; border: none; font-size: 14px;
+      font-weight: 700; cursor: pointer;
+    }
+    .modal-btn.red { background: #e53935; color: #fff; }
+    .modal-btn.blue { background: #2b5278; color: #fff; }
+    .modal-btn.gray { background: #22303f; color: #b0bec5; }
+  </style>
+</head>
+<body>
+
+  <!-- Kirish oynasi -->
+  <div id="loginScreen">
+    <div class="card">
+      <div class="logo-circle">🎙️</div>
+      <h1>Jonli Ovozli Chat</h1>
+      <p>Hech qanday yozishmalarsiz, to‘g‘ridan-to‘g‘ri jonli ovozli suhbatga qo‘shiling</p>
+
+      <input type="text" id="nameInput" placeholder="Ismingizni yozing..." maxlength="20" onkeypress="if(event.key==='Enter') enterAsUser()" />
+      <button class="btn-join" id="joinBtn" onclick="enterAsUser()">Ovozli chatga kirish</button>
+
+      <!-- Alohida Admin kirish -->
+      <div class="admin-divider"></div>
+      <button class="btn-admin-toggle" onclick="toggleAdminBox()">👑 Admin kirish</button>
+
+      <div id="adminLoginBox">
+        <input type="password" id="adminCodeInput" placeholder="Admin kodini tering..." onkeypress="if(event.key==='Enter') enterAsAdmin()" />
+        <button class="btn-admin-enter" onclick="enterAsAdmin()">Admin sifatida kirish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Yuqori sarlavha -->
+  <header>
+    <div>
+      <div class="room-title">Ovozli Chat <span class="live-badge">JONLI</span></div>
+      <div class="sub-info" id="memberCount">Ulanmoqda...</div>
+    </div>
+    <div class="header-actions">
+      <button class="hdr-btn" onclick="refreshAudio()" title="Ovozni yangilash">🔊</button>
+      <button class="hdr-btn primary" id="muteAllBtn" style="display:none;" onclick="toggleGlobalMute()">🎙️ Hamma</button>
+      <button class="hdr-btn exit" id="adminExitBtn" style="display:none;" onclick="openAdminExitModal()">🚪 Chiqish</button>
+    </div>
+  </header>
+
+  <!-- Ilovalar reklama paneli -->
+  <div class="promo-bar">
+    <span>Qo‘riqlash • Mukamal Ratsya • Xozmag</span>
+    <a href="https://instagram.com" target="_blank" class="promo-btn">Buyurtma</a>
+  </div>
+
+  <!-- Ishtirokchilar ro'yxati -->
+  <div id="usersList"></div>
+
+  <!-- Yashirin audio pleyerlar -->
+  <div id="audioContainer" style="display:none;"></div>
+
+  <!-- Pastki mikrofon tugmasi -->
+  <footer>
+    <button id="micMainBtn" onclick="toggleMic()">🔇</button>
+    <div id="micHint">Gapirish uchun mikrofonni yoqing</div>
+  </footer>
+
+  <!-- Admin chiqish tanlov oynasi -->
+  <div class="modal-backdrop" id="adminExitModal">
+    <div class="modal-box">
+      <h3>Chatdan chiqish</h3>
+      <p>Siz chiqqaningizdan keyin ovozli chat o‘chirilsinmi yoki qolganlar gaplashib o‘tiraversinmi?</p>
+      <div class="modal-btns">
+        <button class="modal-btn red" onclick="endRoomForEveryone()">🛑 Ha, chat o‘chirilsin (Hammani chiqarish)</button>
+        <button class="modal-btn blue" onclick="leaveKeepRoom()">👋 Yo‘q, o‘chirilmasin (Qolganlar qolsin)</button>
+        <button class="modal-btn gray" onclick="closeAdminExitModal()">Bekor qilish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Foydalanuvchi chiqarilganda / chat yopilganda chiqadigan oyna -->
+  <div class="modal-backdrop" id="closedModal">
+    <div class="modal-box">
+      <h3 id="closedTitle">Suhbat yakunlandi</h3>
+      <p id="closedDesc">Admin jonli ovozli chatni yopdi.</p>
+      <div class="modal-btns">
+        <button class="modal-btn blue" onclick="location.reload()">Bosh sahifaga qaytish</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ====================================================
+    const ROOM_HUB_ID = "uz-mukamal-ovozli-chat-hub-2026-v1";
+    const ADMIN_PASSWORD = "Alisa";
+    const ADMIN_DISPLAY_NAME = "Admin (Muallif)";
+    // ====================================================
+
+    let peer = null;
+    let isHub = false;
+    let hubConn = null;
+    let myId = "";
+    let myName = "";
+    let isAdmin = false;
+    let isMicOn = false;
+    let isSpeakingNow = false;
+    let isGlobalMuted = false;
+    let isRoomClosedByAdmin = false;
+    let localStream = null;
+    let audioCtx = null;
+
+    // Qurilma identifikatori (Bloklangan odam qayta kirolmasligi uchun)
+    let deviceId = localStorage.getItem("vc_device_id");
+    if (!deviceId) {
+      deviceId = "dev_" + Math.random().toString(36).substr(2, 10);
+      localStorage.setItem("vc_device_id", deviceId);
+    }
+
+    const members = {};       // { id: { id, deviceId, name, isAdmin, micOn, speaking } }
+    const bannedDevices = {}; // { deviceId: true }
+    const dataConns = {};     // { peerId: DataConnection }
+    const mediaCalls = {};    // { peerId: MediaConnection }
+
+    function toggleAdminBox() {
+      const box = document.getElementById("adminLoginBox");
+      const show = box.style.display === "none" || box.style.display === "";
+      box.style.display = show ? "block" : "none";
+      if (show) document.getElementById("adminCodeInput").focus();
+    }
+
+    function enterAsUser() {
+      if (sessionStorage.getItem("vc_banned") === "1") {
+        return showClosedScreen("Kirish taqiqlangan", "Siz admin tomonidan ushbu chatdan chetlashtirilgansiz.");
+      }
+      const name = document.getElementById("nameInput").value.trim();
+      if (!name) return alert("Iltimos, ismingizni yozing!");
+      initVoiceRoom(name, false);
+    }
+
+    function enterAsAdmin() {
+      const code = document.getElementById("adminCodeInput").value.trim();
+      if (code.toLowerCase() !== ADMIN_PASSWORD.toLowerCase()) {
+        return alert("Admin kodi noto‘g‘ri!");
+      }
+      initVoiceRoom(ADMIN_DISPLAY_NAME, true);
+    }
+
+    function unlockAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(0);
+        osc.stop(0.01);
+      } catch (e) {}
+    }
+
+    async function initVoiceRoom(name, adminFlag) {
+      unlockAudio();
+      myName = name;
+      isAdmin = adminFlag;
+
+      const joinBtn = document.getElementById("joinBtn");
+      joinBtn.disabled = true;
+      joinBtn.innerText = "Xonaga ulanmoqda...";
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+        localStream.getAudioTracks().forEach(t => t.enabled = false);
+        startVoiceDetector(localStream);
+      } catch (e) {
+        localStream = createSilentStream();
+      }
+
+      if (isAdmin) {
+        document.getElementById("muteAllBtn").style.display = "inline-block";
+        document.getElementById("adminExitBtn").style.display = "inline-block";
+      }
+
+      tryConnectAsHub();
+    }
+
+    function createSilentStream() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      const dest = ctx.createMediaStreamDestination();
+      return dest.stream;
+    }
+
+    function tryConnectAsHub() {
+      if (isRoomClosedByAdmin) return;
+      const p = new Peer(ROOM_HUB_ID, { debug: 0 });
+
+      p.on("open", (id) => {
+        peer = p;
+        isHub = true;
+        myId = id;
+        members[myId] = { id: myId, deviceId, name: myName, isAdmin, micOn: false, speaking: false };
+        onRoomEntered();
+        setupPeerListeners();
+      });
+
+      p.on("error", (err) => {
+        if (err.type === "unavailable-id") {
+          p.destroy();
+          connectAsGuest();
+        } else {
+          setTimeout(tryConnectAsHub, 1500);
+        }
+      });
+    }
+
+    function connectAsGuest() {
+      if (isRoomClosedByAdmin) return;
+      const p = new Peer({ debug: 0 });
+
+      p.on("open", (id) => {
+        peer = p;
+        isHub = false;
+        myId = id;
+        members[myId] = { id: myId, deviceId, name: myName, isAdmin, micOn: false, speaking: false };
+        setupPeerListeners();
+
+        const conn = peer.connect(ROOM_HUB_ID, { reliable: true });
+        hubConn = conn;
+        bindDataConnection(conn);
+
+        conn.on("open", () => {
+          conn.send({ type: "hello", user: members[myId] });
+          callPeerAudio(ROOM_HUB_ID);
+          onRoomEntered();
+        });
+
+        conn.on("close", () => {
+          if (isRoomClosedByAdmin) return;
+          // Hub chiqib ketdi (agar admin chatni o'chirmasdan chiqqan bo'lsa, xona saqlanib qoladi)
+          delete members[ROOM_HUB_ID];
+          renderUsers();
+          setTimeout(() => {
+            if (isRoomClosedByAdmin) return;
+            if (peer) peer.destroy();
+            tryConnectAsHub();
+          }, 400 + Math.random() * 900);
+        });
+      });
+
+      p.on("error", () => {
+        if (!isRoomClosedByAdmin) setTimeout(connectAsGuest, 1500);
+      });
+    }
+
+    function onRoomEntered() {
+      document.getElementById("loginScreen").style.display = "none";
+      renderUsers();
+    }
+
+    function setupPeerListeners() {
+      peer.on("connection", (conn) => {
+        bindDataConnection(conn);
+      });
+
+      peer.on("call", (call) => {
+        call.answer(localStream);
+        handleAudioStream(call);
+      });
+    }
+
+    function bindDataConnection(conn) {
+      dataConns[conn.peer] = conn;
+
+      conn.on("data", (data) => {
+        if (!data || !data.type) return;
+
+        if (data.type === "hello") {
+          // Bloklangan qurilmani tekshirish
+          if (bannedDevices[data.user.deviceId] && !data.user.isAdmin) {
+            conn.send({ type: "ban_user", targetId: data.user.id, targetDevice: data.user.deviceId });
+            setTimeout(() => conn.close(), 300);
+            return;
+          }
+
+          members[data.user.id] = data.user;
+          if (isHub) {
+            conn.send({
+              type: "room_state",
+              members: members,
+              bannedDevices: bannedDevices,
+              globalMuted: isGlobalMuted
+            });
+            broadcast({ type: "user_joined", user: data.user }, conn.peer);
+          }
+          renderUsers();
+        }
+
+        if (data.type === "room_state") {
+          Object.assign(bannedDevices, data.bannedDevices || {});
+          if (bannedDevices[deviceId] && !isAdmin) {
+            isRoomClosedByAdmin = true;
+            sessionStorage.setItem("vc_banned", "1");
+            if (peer) peer.destroy();
+            return showClosedScreen("Kirish taqiqlangan", "Siz admin tomonidan chatdan chetlashtirilgansiz.");
+          }
+
+          Object.assign(members, data.members);
+          isGlobalMuted = data.globalMuted;
+          updateMicUI();
+          renderUsers();
+
+          Object.keys(members).forEach(uid => {
+            if (uid !== myId && uid !== ROOM_HUB_ID) {
+              connectDirectToPeer(uid);
+            }
+          });
+        }
+
+        if (data.type === "user_joined") {
+          members[data.user.id] = data.user;
+          renderUsers();
+        }
+
+        if (data.type === "user_left") {
+          delete members[data.userId];
+          closeMedia(data.userId);
+          renderUsers();
+        }
+
+        if (data.type === "status_update") {
+          if (members[data.userId]) {
+            members[data.userId].micOn = data.micOn;
+            members[data.userId].speaking = data.speaking;
+            renderUsers();
+          }
+          if (isHub) broadcast(data, conn.peer);
+        }
+
+        if (data.type === "global_mute") {
+          isGlobalMuted = data.muted;
+          if (isGlobalMuted && !isAdmin && isMicOn) forceMuteMe();
+          updateMicUI();
+          if (isHub) broadcast(data, conn.peer);
+        }
+
+        if (data.type === "force_mute") {
+          if (data.targetId === myId && !isAdmin) {
+            forceMuteMe();
+            alert("Admin mikrofoningizni o‘chirdi.");
+          } else if (isHub) {
+            broadcast(data, conn.peer);
+          }
+        }
+
+        if (data.type === "kick_user") {
+          if (data.targetId === myId && !isAdmin) {
+            isRoomClosedByAdmin = true;
+            if (peer) peer.destroy();
+            showClosedScreen("Chetlashtirildingiz", "Admin sizni ovozli chatdan chiqardi.");
+          } else {
+            delete members[data.targetId];
+            closeMedia(data.targetId);
+            if (isHub) broadcast(data, conn.peer);
+            renderUsers();
+          }
+        }
+
+        if (data.type === "ban_user") {
+          if (data.targetDevice) bannedDevices[data.targetDevice] = true;
+          if ((data.targetId === myId || data.targetDevice === deviceId) && !isAdmin) {
+            isRoomClosedByAdmin = true;
+            sessionStorage.setItem("vc_banned", "1");
+            if (peer) peer.destroy();
+            showClosedScreen("Bloklandingiz", "Admin sizni ushbu chatdan butunlay chetlashtirdi.");
+          } else {
+            delete members[data.targetId];
+            closeMedia(data.targetId);
+            if (isHub) broadcast(data, conn.peer);
+            renderUsers();
+          }
+        }
+
+        if (data.type === "close_room_all") {
+          if (!isAdmin) {
+            isRoomClosedByAdmin = true;
+            if (localStream) localStream.getTracks().forEach(t => t.stop());
+            if (peer) peer.destroy();
+            showClosedScreen("Ovozli chat yakunlandi", "Admin chatni o‘chirdi va barcha ishtirokchilar uchun suhbat yakunlandi.");
+          } else if (isHub) {
+            broadcast(data, conn.peer);
+          }
+        }
+      });
+
+      conn.on("close", () => {
+        const leftId = conn.peer;
+        delete dataConns[leftId];
+        delete members[leftId];
+        closeMedia(leftId);
+        if (isHub && !isRoomClosedByAdmin) broadcast({ type: "user_left", userId: leftId });
+        renderUsers();
+      });
+    }
+
+    function connectDirectToPeer(targetId) {
+      if (!dataConns[targetId]) {
+        const c = peer.connect(targetId, { reliable: true });
+        bindDataConnection(c);
+        c.on("open", () => {
+          c.send({ type: "hello", user: members[myId] });
+        });
+      }
+      callPeerAudio(targetId);
+    }
+
+    function callPeerAudio(targetId) {
+      if (mediaCalls[targetId] || targetId === myId) return;
+      const call = peer.call(targetId, localStream);
+      if (call) handleAudioStream(call);
+    }
+
+    function handleAudioStream(call) {
+      const pid = call.peer;
+      mediaCalls[pid] = call;
+
+      call.on("stream", (remoteStream) => {
+        let audio = document.getElementById("aud_" + pid);
+        if (!audio) {
+          audio = document.createElement("audio");
+          audio.id = "aud_" + pid;
+          audio.autoplay = true;
+          audio.playsInline = true;
+          document.getElementById("audioContainer").appendChild(audio);
+        }
+        audio.srcObject = remoteStream;
+        audio.play().catch(() => {});
+      });
+
+      call.on("close", () => closeMedia(pid));
+      call.on("error", () => closeMedia(pid));
+    }
+
+    function closeMedia(pid) {
+      if (mediaCalls[pid]) {
+        mediaCalls[pid].close();
+        delete mediaCalls[pid];
+      }
+      const el = document.getElementById("aud_" + pid);
+      if (el) el.remove();
+    }
+
+    function broadcast(msg, excludeId = null) {
+      Object.values(dataConns).forEach(conn => {
+        if (conn.open && conn.peer !== excludeId) {
+          conn.send(msg);
+        }
+      });
+    }
+
+    function sendSignal(msg) {
+      if (isHub) {
+        broadcast(msg);
+      } else if (hubConn && hubConn.open) {
+        hubConn.send(msg);
+      }
+    }
+
+    // ==========================================
+    // ADMIN CHIQISH VA CHATNI O'CHIRISH FUNKSIYALARI
+    // ==========================================
+    function openAdminExitModal() {
+      if (!isAdmin) return;
+      document.getElementById("adminExitModal").style.display = "flex";
+    }
+
+    function closeAdminExitModal() {
+      document.getElementById("adminExitModal").style.display = "none";
+    }
+
+    // 1. "O'chirilsin" — Hamma chetlashtiriladi va chat yopiladi
+    function endRoomForEveryone() {
+      if (!isAdmin) return;
+      isRoomClosedByAdmin = true;
+      closeAdminExitModal();
+      sendSignal({ type: "close_room_all" });
+
+      setTimeout(() => {
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        if (peer) peer.destroy();
+        showClosedScreen("Chat o‘chirildi", "Siz chatni yopdingiz va barcha ishtirokchilar chiqarib yuborildi.");
+      }, 450);
+    }
+
+    // 2. "O'chirilmasin" — Faqat Admin chiqadi, qolganlar qolaveradi
+    function leaveKeepRoom() {
+      if (!isAdmin) return;
+      isRoomClosedByAdmin = true;
+      closeAdminExitModal();
+      sendSignal({ type: "user_left", userId: myId });
+
+      setTimeout(() => {
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        if (peer) peer.destroy();
+        location.reload();
+      }, 300);
+    }
+
+    function showClosedScreen(title, desc) {
+      document.getElementById("closedTitle").innerText = title;
+      document.getElementById("closedDesc").innerText = desc;
+      document.getElementById("closedModal").style.display = "flex";
+    }
+
+    // Mikrofonni yoqish / o'chirish
+    async function toggleMic() {
+      unlockAudio();
+      if (isGlobalMuted && !isAdmin) return;
+
+      if (!localStream || localStream.getAudioTracks().length === 0 || localStream.getAudioTracks()[0].label === "") {
+        try {
+          const realStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          localStream = realStream;
+          startVoiceDetector(localStream);
+          Object.values(mediaCalls).forEach(call => {
+            const sender = call.peerConnection?.getSenders().find(s => s.track?.kind === "audio");
+            if (sender) sender.replaceTrack(localStream.getAudioTracks()[0]);
+          });
+        } catch (e) {
+          return alert("Gapirish uchun brauzerda mikrofonga ruxsat bering!");
+        }
+      }
+
+      isMicOn = !isMicOn;
+      localStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
+      members[myId].micOn = isMicOn;
+      members[myId].speaking = isMicOn;
+
+      sendSignal({ type: "status_update", userId: myId, micOn: isMicOn, speaking: isMicOn });
+      updateMicUI();
+      renderUsers();
+    }
+
+    function forceMuteMe() {
+      isMicOn = false;
+      isSpeakingNow = false;
+      if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = false);
+      if (members[myId]) {
+        members[myId].micOn = false;
+        members[myId].speaking = false;
+      }
+      sendSignal({ type: "status_update", userId: myId, micOn: false, speaking: false });
+      updateMicUI();
+      renderUsers();
+    }
+
+    function startVoiceDetector(stream) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx) audioCtx = new AC();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+
+        setInterval(() => {
+          if (!isMicOn) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const active = (sum / data.length) > 14;
+          if (active !== isSpeakingNow) {
+            isSpeakingNow = active;
+            if (members[myId]) members[myId].speaking = active;
+            sendSignal({ type: "status_update", userId: myId, micOn: isMicOn, speaking: active });
+            renderUsers();
+          }
+        }, 250);
+      } catch (e) {}
+    }
+
+    function updateMicUI() {
+      const btn = document.getElementById("micMainBtn");
+      const hint = document.getElementById("micHint");
+      const muteAllBtn = document.getElementById("muteAllBtn");
+
+      if (isGlobalMuted) {
+        muteAllBtn.innerText = "🔒 Faqat Admin";
+        muteAllBtn.classList.remove("primary");
+        muteAllBtn.classList.add("danger");
+      } else {
+        muteAllBtn.innerText = "🎙️ Hamma";
+        muteAllBtn.classList.remove("danger");
+        muteAllBtn.classList.add("primary");
+      }
+
+      if (isGlobalMuted && !isAdmin) {
+        btn.className = "disabled";
+        btn.innerText = "🔒";
+        hint.innerText = "Admin mikrofonlarni yopgan (Faqat tinglash)";
+      } else if (isMicOn) {
+        btn.className = "active";
+        btn.innerText = "🎙️";
+        hint.innerText = "Mikrofon yoniq — sizni hamma eshityapti";
+      } else {
+        btn.className = "";
+        btn.innerText = "🔇";
+        hint.innerText = "Gapirish uchun mikrofonni yoqing";
+      }
+    }
+
+    function refreshAudio() {
+      unlockAudio();
+      document.querySelectorAll("#audioContainer audio").forEach(a => a.play().catch(() => {}));
+      Object.keys(members).forEach(uid => {
+        if (uid !== myId && !mediaCalls[uid]) {
+          connectDirectToPeer(uid);
+        }
+      });
+      alert("Ovoz aloqasi yangilandi!");
+    }
+
+    function toggleGlobalMute() {
+      if (!isAdmin) return;
+      isGlobalMuted = !isGlobalMuted;
+      updateMicUI();
+      sendSignal({ type: "global_mute", muted: isGlobalMuted });
+    }
+
+    function muteUser(targetId) {
+      if (!isAdmin) return;
+      sendSignal({ type: "force_mute", targetId });
+    }
+
+    function kickUser(targetId) {
+      if (!isAdmin) return;
+      delete members[targetId];
+      closeMedia(targetId);
+      sendSignal({ type: "kick_user", targetId });
+      renderUsers();
+    }
+
+    function banUser(targetId) {
+      if (!isAdmin) return;
+      const u = members[targetId];
+      const dev = u ? u.deviceId : null;
+      if (dev) bannedDevices[dev] = true;
+      delete members[targetId];
+      closeMedia(targetId);
+      sendSignal({ type: "ban_user", targetId, targetDevice: dev });
+      renderUsers();
+    }
+
+    function renderUsers() {
+      const list = document.getElementById("usersList");
+      list.innerHTML = "";
+      const arr = Object.values(members);
+
+      arr.sort((a, b) => (b.isAdmin ? 1 : 0) - (a.isAdmin ? 1 : 0));
+      document.getElementById("memberCount").innerText = `${arr.length} ishtirokchi jonli efirda`;
+
+      arr.forEach(u => {
+        const row = document.createElement("div");
+        const activeClass = (u.speaking || u.micOn) ? "speaking" : "";
+        row.className = `user-row ${activeClass}`;
+
+        const letter = (u.name || "?")[0].toUpperCase();
+        const badge = u.isAdmin ? `<span class="admin-tag">👑 ADMIN</span>` : "";
+        let status = "🎧 Tinglamoqda";
+        if (u.speaking) status = "🎙️ Gapirmoqda...";
+        else if (u.micOn) status = "🟢 Mikrofon yoniq";
+
+        let adminBtns = "";
+        if (isAdmin && u.id !== myId) {
+          adminBtns = `
+            <button class="mini-btn btn-mute-user" onclick="muteUser('${u.id}')">O‘chirish</button>
+            <button class="mini-btn btn-kick-user" onclick="kickUser('${u.id}')">Chiqarish</button>
+            <button class="mini-btn btn-ban-user" onclick="banUser('${u.id}')">Bloklash</button>
+          `;
+        }
+
+        row.innerHTML = `
+          <div class="user-left">
+            <div class="avatar ${u.isAdmin ? "admin-av" : ""}">${letter}</div>
+            <div class="user-meta">
+              <div class="user-name">${escapeHtml(u.name)} ${badge}</div>
+              <div class="user-status">${status}</div>
+            </div>
+          </div>
+          <div class="user-actions">${adminBtns}</div>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    window.addEventListener("beforeunload", () => {
+      if (peer) peer.destroy();
+    });
+  </script>
+</body>
+</html>
