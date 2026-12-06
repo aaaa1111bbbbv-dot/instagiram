@@ -137,7 +137,7 @@
     #micMainBtn.disabled { background: #2c353d; opacity: 0.5; cursor: not-allowed; }
     #micHint { font-size: 13px; color: #8ab4f8; font-weight: 600; text-align: center; }
 
-    /* Modal oyna (Admin chiqish va Ogohlantirishlar uchun) */
+    /* Modal oyna */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.78); display: none;
       align-items: center; justify-content: center; padding: 20px; z-index: 200;
@@ -188,7 +188,7 @@
       <div class="sub-info" id="memberCount">Ulanmoqda...</div>
     </div>
     <div class="header-actions">
-      <button class="hdr-btn" onclick="refreshAudio()" title="Ovozni yangilash">🔊</button>
+      <button class="hdr-btn" onclick="scanAllSlots(true)" title="Qayta qidirish">🔄</button>
       <button class="hdr-btn primary" id="muteAllBtn" style="display:none;" onclick="toggleGlobalMute()">🎙️ Hamma</button>
       <button class="hdr-btn exit" id="adminExitBtn" style="display:none;" onclick="openAdminExitModal()">🚪 Chiqish</button>
     </div>
@@ -238,15 +238,16 @@
 
   <script>
     // ====================================================
-    const ROOM_HUB_ID = "uz-mukamal-ovozli-chat-hub-2026-v1";
+    // XONA SOZLAMALARI (30 ta mustaqil slot — har doim ko'rinadi!)
+    const ROOM_PREFIX = "uz_live_vc_2026_slot_";
+    const MAX_SLOTS = 30;
     const ADMIN_PASSWORD = "Alisa";
     const ADMIN_DISPLAY_NAME = "Admin (Muallif)";
     // ====================================================
 
     let peer = null;
-    let isHub = false;
-    let hubConn = null;
-    let myId = "";
+    let mySlotId = "";
+    let mySlotNum = 0;
     let myName = "";
     let isAdmin = false;
     let isMicOn = false;
@@ -256,17 +257,38 @@
     let localStream = null;
     let audioCtx = null;
 
-    // Qurilma identifikatori (Bloklangan odam qayta kirolmasligi uchun)
     let deviceId = localStorage.getItem("vc_device_id");
     if (!deviceId) {
       deviceId = "dev_" + Math.random().toString(36).substr(2, 10);
       localStorage.setItem("vc_device_id", deviceId);
     }
 
-    const members = {};       // { id: { id, deviceId, name, isAdmin, micOn, speaking } }
+    const members = {};       // { slotId: { id, deviceId, name, isAdmin, micOn, speaking } }
     const bannedDevices = {}; // { deviceId: true }
-    const dataConns = {};     // { peerId: DataConnection }
-    const mediaCalls = {};    // { peerId: MediaConnection }
+    const dataConns = {};     // { slotId: DataConnection }
+    const mediaCalls = {};    // { slotId: MediaConnection }
+
+    // Barcha tarmoqlarda (Wi-Fi, 4G, bitta telefon) ishlovchi ICE serverlar
+    const peerConfig = {
+      debug: 0,
+      config: {
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+          { urls: "stun:stun.relay.metered.ca:80" },
+          {
+            urls: "turn:global.relay.metered.ca:80",
+            username: "e8dd65b92f62d3e365b306a8",
+            credential: "uWdWNmkhvyqTEAcO"
+          },
+          {
+            urls: "turn:global.relay.metered.ca:443",
+            username: "e8dd65b92f62d3e365b306a8",
+            credential: "uWdWNmkhvyqTEAcO"
+          }
+        ]
+      }
+    };
 
     function toggleAdminBox() {
       const box = document.getElementById("adminLoginBox");
@@ -281,7 +303,7 @@
       }
       const name = document.getElementById("nameInput").value.trim();
       if (!name) return alert("Iltimos, ismingizni yozing!");
-      initVoiceRoom(name, false);
+      startVoiceChat(name, false);
     }
 
     function enterAsAdmin() {
@@ -289,7 +311,7 @@
       if (code.toLowerCase() !== ADMIN_PASSWORD.toLowerCase()) {
         return alert("Admin kodi noto‘g‘ri!");
       }
-      initVoiceRoom(ADMIN_DISPLAY_NAME, true);
+      startVoiceChat(ADMIN_DISPLAY_NAME, true);
     }
 
     function unlockAudio() {
@@ -307,14 +329,21 @@
       } catch (e) {}
     }
 
-    async function initVoiceRoom(name, adminFlag) {
+    function createSilentStream() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      const dest = ctx.createMediaStreamDestination();
+      return dest.stream;
+    }
+
+    async function startVoiceChat(name, adminFlag) {
       unlockAudio();
       myName = name;
       isAdmin = adminFlag;
 
       const joinBtn = document.getElementById("joinBtn");
       joinBtn.disabled = true;
-      joinBtn.innerText = "Xonaga ulanmoqda...";
+      joinBtn.innerText = "Xonaga kirilmoqda...";
 
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
@@ -331,150 +360,141 @@
         document.getElementById("adminExitBtn").style.display = "inline-block";
       }
 
-      tryConnectAsHub();
+      // Bo'sh slot topib ulanamiz (1 dan 30 gacha)
+      claimFreeSlot(1);
     }
 
-    function createSilentStream() {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AC();
-      const dest = ctx.createMediaStreamDestination();
-      return dest.stream;
-    }
-
-    function tryConnectAsHub() {
+    function claimFreeSlot(slotIndex) {
       if (isRoomClosedByAdmin) return;
-      const p = new Peer(ROOM_HUB_ID, { debug: 0 });
+      if (slotIndex > MAX_SLOTS) {
+        alert("Xonada joy to‘ldi (maksimal 30 kishi). Birozdan so‘ng urinib ko‘ring.");
+        location.reload();
+        return;
+      }
+
+      const candidateId = ROOM_PREFIX + slotIndex;
+      const p = new Peer(candidateId, peerConfig);
 
       p.on("open", (id) => {
         peer = p;
-        isHub = true;
-        myId = id;
-        members[myId] = { id: myId, deviceId, name: myName, isAdmin, micOn: false, speaking: false };
-        onRoomEntered();
-        setupPeerListeners();
+        mySlotId = id;
+        mySlotNum = slotIndex;
+
+        members[mySlotId] = {
+          id: mySlotId,
+          deviceId: deviceId,
+          name: myName,
+          isAdmin: isAdmin,
+          micOn: false,
+          speaking: false
+        };
+
+        document.getElementById("loginScreen").style.display = "none";
+        renderUsers();
+        setupIncomingListeners();
+
+        // Qolgan BARCHA slotlarni (1..30) skanerlab, ichkaridagi hamma odamlarga bog'lanamiz!
+        scanAllSlots(false);
+
+        // Har 6 soniyada yangi kirganlarni tekshirib turish (100% ko'rinishi uchun)
+        setInterval(() => {
+          if (!isRoomClosedByAdmin) scanAllSlots(false);
+        }, 6000);
       });
 
       p.on("error", (err) => {
         if (err.type === "unavailable-id") {
+          // Bu o'rin band — keyingi bo'sh o'rinni olamiz
           p.destroy();
-          connectAsGuest();
+          claimFreeSlot(slotIndex + 1);
         } else {
-          setTimeout(tryConnectAsHub, 1500);
+          setTimeout(() => claimFreeSlot(slotIndex), 1000);
         }
       });
     }
 
-    function connectAsGuest() {
-      if (isRoomClosedByAdmin) return;
-      const p = new Peer({ debug: 0 });
-
-      p.on("open", (id) => {
-        peer = p;
-        isHub = false;
-        myId = id;
-        members[myId] = { id: myId, deviceId, name: myName, isAdmin, micOn: false, speaking: false };
-        setupPeerListeners();
-
-        const conn = peer.connect(ROOM_HUB_ID, { reliable: true });
-        hubConn = conn;
-        bindDataConnection(conn);
-
-        conn.on("open", () => {
-          conn.send({ type: "hello", user: members[myId] });
-          callPeerAudio(ROOM_HUB_ID);
-          onRoomEntered();
-        });
-
-        conn.on("close", () => {
-          if (isRoomClosedByAdmin) return;
-          // Hub chiqib ketdi (agar admin chatni o'chirmasdan chiqqan bo'lsa, xona saqlanib qoladi)
-          delete members[ROOM_HUB_ID];
-          renderUsers();
-          setTimeout(() => {
-            if (isRoomClosedByAdmin) return;
-            if (peer) peer.destroy();
-            tryConnectAsHub();
-          }, 400 + Math.random() * 900);
-        });
-      });
-
-      p.on("error", () => {
-        if (!isRoomClosedByAdmin) setTimeout(connectAsGuest, 1500);
-      });
-    }
-
-    function onRoomEntered() {
-      document.getElementById("loginScreen").style.display = "none";
-      renderUsers();
-    }
-
-    function setupPeerListeners() {
+    function setupIncomingListeners() {
+      // Boshqa odam bizga ma'lumot ulanishi ochganda
       peer.on("connection", (conn) => {
-        bindDataConnection(conn);
+        setupDataConn(conn);
       });
 
+      // Boshqa odam bizga ovozli oqim (Call) yuborganda
       peer.on("call", (call) => {
         call.answer(localStream);
-        handleAudioStream(call);
+        attachAudioStream(call);
       });
     }
 
-    function bindDataConnection(conn) {
-      dataConns[conn.peer] = conn;
+    // Barcha 30 ta slotga birma-bir bog'lanib, xonadagi hamma odamlarni topish
+    function scanAllSlots(showAlert) {
+      unlockAudio();
+      document.querySelectorAll("#audioContainer audio").forEach(a => a.play().catch(() => {}));
+
+      for (let i = 1; i <= MAX_SLOTS; i++) {
+        const targetId = ROOM_PREFIX + i;
+        if (targetId === mySlotId) continue;
+
+        if (!dataConns[targetId] || !dataConns[targetId].open) {
+          const conn = peer.connect(targetId, { reliable: true });
+          setupDataConn(conn);
+        }
+      }
+
+      if (showAlert) {
+        alert("Ishtirokchilar va ovoz aloqasi yangilandi!");
+      }
+    }
+
+    function setupDataConn(conn) {
+      const targetId = conn.peer;
+      dataConns[targetId] = conn;
+
+      conn.on("open", () => {
+        // Ulangan zahoti o'zimiz haqimizda ma'lumot yuboramiz
+        conn.send({
+          type: "sync_me",
+          user: members[mySlotId],
+          globalMuted: isAdmin ? isGlobalMuted : null,
+          bannedDevices: isAdmin ? bannedDevices : null
+        });
+
+        // Ovozli aloqa (Media Call) o'rnatamiz (faqat kichik slot kattasiga qo'ng'iroq qiladi, to'qnashuv bo'lmasligi uchun)
+        const targetNum = parseInt(targetId.replace(ROOM_PREFIX, ""), 10);
+        if (mySlotNum < targetNum && !mediaCalls[targetId]) {
+          const call = peer.call(targetId, localStream);
+          if (call) attachAudioStream(call);
+        }
+      });
 
       conn.on("data", (data) => {
         if (!data || !data.type) return;
 
-        if (data.type === "hello") {
-          // Bloklangan qurilmani tekshirish
-          if (bannedDevices[data.user.deviceId] && !data.user.isAdmin) {
+        if (data.type === "sync_me" && data.user) {
+          // Agar biz Admin bo'lsak va bu odam bloklangan bo'lsa, darhol chiqaramiz
+          if (isAdmin && bannedDevices[data.user.deviceId] && !data.user.isAdmin) {
             conn.send({ type: "ban_user", targetId: data.user.id, targetDevice: data.user.deviceId });
-            setTimeout(() => conn.close(), 300);
             return;
           }
 
           members[data.user.id] = data.user;
-          if (isHub) {
-            conn.send({
-              type: "room_state",
-              members: members,
-              bannedDevices: bannedDevices,
-              globalMuted: isGlobalMuted
-            });
-            broadcast({ type: "user_joined", user: data.user }, conn.peer);
-          }
-          renderUsers();
-        }
 
-        if (data.type === "room_state") {
-          Object.assign(bannedDevices, data.bannedDevices || {});
-          if (bannedDevices[deviceId] && !isAdmin) {
-            isRoomClosedByAdmin = true;
-            sessionStorage.setItem("vc_banned", "1");
-            if (peer) peer.destroy();
-            return showClosedScreen("Kirish taqiqlangan", "Siz admin tomonidan chatdan chetlashtirilgansiz.");
+          if (data.globalMuted !== null && data.globalMuted !== undefined) {
+            isGlobalMuted = data.globalMuted;
+            if (isGlobalMuted && !isAdmin && isMicOn) forceMuteMe();
+            updateMicUI();
           }
 
-          Object.assign(members, data.members);
-          isGlobalMuted = data.globalMuted;
-          updateMicUI();
-          renderUsers();
-
-          Object.keys(members).forEach(uid => {
-            if (uid !== myId && uid !== ROOM_HUB_ID) {
-              connectDirectToPeer(uid);
+          if (data.bannedDevices) {
+            Object.assign(bannedDevices, data.bannedDevices);
+            if (bannedDevices[deviceId] && !isAdmin) {
+              isRoomClosedByAdmin = true;
+              sessionStorage.setItem("vc_banned", "1");
+              if (peer) peer.destroy();
+              return showClosedScreen("Kirish taqiqlangan", "Siz admin tomonidan chatdan chetlashtirilgansiz.");
             }
-          });
-        }
+          }
 
-        if (data.type === "user_joined") {
-          members[data.user.id] = data.user;
-          renderUsers();
-        }
-
-        if (data.type === "user_left") {
-          delete members[data.userId];
-          closeMedia(data.userId);
           renderUsers();
         }
 
@@ -484,41 +504,34 @@
             members[data.userId].speaking = data.speaking;
             renderUsers();
           }
-          if (isHub) broadcast(data, conn.peer);
         }
 
         if (data.type === "global_mute") {
           isGlobalMuted = data.muted;
           if (isGlobalMuted && !isAdmin && isMicOn) forceMuteMe();
           updateMicUI();
-          if (isHub) broadcast(data, conn.peer);
         }
 
-        if (data.type === "force_mute") {
-          if (data.targetId === myId && !isAdmin) {
-            forceMuteMe();
-            alert("Admin mikrofoningizni o‘chirdi.");
-          } else if (isHub) {
-            broadcast(data, conn.peer);
-          }
+        if (data.type === "force_mute" && data.targetId === mySlotId && !isAdmin) {
+          forceMuteMe();
+          alert("Admin mikrofoningizni o‘chirdi.");
         }
 
         if (data.type === "kick_user") {
-          if (data.targetId === myId && !isAdmin) {
+          if (data.targetId === mySlotId && !isAdmin) {
             isRoomClosedByAdmin = true;
             if (peer) peer.destroy();
             showClosedScreen("Chetlashtirildingiz", "Admin sizni ovozli chatdan chiqardi.");
           } else {
             delete members[data.targetId];
             closeMedia(data.targetId);
-            if (isHub) broadcast(data, conn.peer);
             renderUsers();
           }
         }
 
         if (data.type === "ban_user") {
           if (data.targetDevice) bannedDevices[data.targetDevice] = true;
-          if ((data.targetId === myId || data.targetDevice === deviceId) && !isAdmin) {
+          if ((data.targetId === mySlotId || data.targetDevice === deviceId) && !isAdmin) {
             isRoomClosedByAdmin = true;
             sessionStorage.setItem("vc_banned", "1");
             if (peer) peer.destroy();
@@ -526,51 +539,37 @@
           } else {
             delete members[data.targetId];
             closeMedia(data.targetId);
-            if (isHub) broadcast(data, conn.peer);
             renderUsers();
           }
         }
 
-        if (data.type === "close_room_all") {
-          if (!isAdmin) {
-            isRoomClosedByAdmin = true;
-            if (localStream) localStream.getTracks().forEach(t => t.stop());
-            if (peer) peer.destroy();
-            showClosedScreen("Ovozli chat yakunlandi", "Admin chatni o‘chirdi va barcha ishtirokchilar uchun suhbat yakunlandi.");
-          } else if (isHub) {
-            broadcast(data, conn.peer);
-          }
+        if (data.type === "user_left") {
+          delete members[data.userId];
+          closeMedia(data.userId);
+          renderUsers();
+        }
+
+        if (data.type === "close_room_all" && !isAdmin) {
+          isRoomClosedByAdmin = true;
+          if (localStream) localStream.getTracks().forEach(t => t.stop());
+          if (peer) peer.destroy();
+          showClosedScreen("Ovozli chat yakunlandi", "Admin chatni o‘chirdi va barcha ishtirokchilar uchun suhbat yakunlandi.");
         }
       });
 
       conn.on("close", () => {
-        const leftId = conn.peer;
-        delete dataConns[leftId];
-        delete members[leftId];
-        closeMedia(leftId);
-        if (isHub && !isRoomClosedByAdmin) broadcast({ type: "user_left", userId: leftId });
+        delete dataConns[targetId];
+        delete members[targetId];
+        closeMedia(targetId);
         renderUsers();
+      });
+
+      conn.on("error", () => {
+        delete dataConns[targetId];
       });
     }
 
-    function connectDirectToPeer(targetId) {
-      if (!dataConns[targetId]) {
-        const c = peer.connect(targetId, { reliable: true });
-        bindDataConnection(c);
-        c.on("open", () => {
-          c.send({ type: "hello", user: members[myId] });
-        });
-      }
-      callPeerAudio(targetId);
-    }
-
-    function callPeerAudio(targetId) {
-      if (mediaCalls[targetId] || targetId === myId) return;
-      const call = peer.call(targetId, localStream);
-      if (call) handleAudioStream(call);
-    }
-
-    function handleAudioStream(call) {
+    function attachAudioStream(call) {
       const pid = call.peer;
       mediaCalls[pid] = call;
 
@@ -600,24 +599,16 @@
       if (el) el.remove();
     }
 
-    function broadcast(msg, excludeId = null) {
+    function broadcastAll(msg) {
       Object.values(dataConns).forEach(conn => {
-        if (conn.open && conn.peer !== excludeId) {
+        if (conn && conn.open) {
           conn.send(msg);
         }
       });
     }
 
-    function sendSignal(msg) {
-      if (isHub) {
-        broadcast(msg);
-      } else if (hubConn && hubConn.open) {
-        hubConn.send(msg);
-      }
-    }
-
     // ==========================================
-    // ADMIN CHIQISH VA CHATNI O'CHIRISH FUNKSIYALARI
+    // ADMIN CHIQISH VA CHATNI O'CHIRISH
     // ==========================================
     function openAdminExitModal() {
       if (!isAdmin) return;
@@ -628,12 +619,11 @@
       document.getElementById("adminExitModal").style.display = "none";
     }
 
-    // 1. "O'chirilsin" — Hamma chetlashtiriladi va chat yopiladi
     function endRoomForEveryone() {
       if (!isAdmin) return;
       isRoomClosedByAdmin = true;
       closeAdminExitModal();
-      sendSignal({ type: "close_room_all" });
+      broadcastAll({ type: "close_room_all" });
 
       setTimeout(() => {
         if (localStream) localStream.getTracks().forEach(t => t.stop());
@@ -642,12 +632,11 @@
       }, 450);
     }
 
-    // 2. "O'chirilmasin" — Faqat Admin chiqadi, qolganlar qolaveradi
     function leaveKeepRoom() {
       if (!isAdmin) return;
       isRoomClosedByAdmin = true;
       closeAdminExitModal();
-      sendSignal({ type: "user_left", userId: myId });
+      broadcastAll({ type: "user_left", userId: mySlotId });
 
       setTimeout(() => {
         if (localStream) localStream.getTracks().forEach(t => t.stop());
@@ -662,7 +651,9 @@
       document.getElementById("closedModal").style.display = "flex";
     }
 
-    // Mikrofonni yoqish / o'chirish
+    // ==========================================
+    // MIKROFON VA OVOZ BOSHQARUVI
+    // ==========================================
     async function toggleMic() {
       unlockAudio();
       if (isGlobalMuted && !isAdmin) return;
@@ -683,10 +674,10 @@
 
       isMicOn = !isMicOn;
       localStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
-      members[myId].micOn = isMicOn;
-      members[myId].speaking = isMicOn;
+      members[mySlotId].micOn = isMicOn;
+      members[mySlotId].speaking = isMicOn;
 
-      sendSignal({ type: "status_update", userId: myId, micOn: isMicOn, speaking: isMicOn });
+      broadcastAll({ type: "status_update", userId: mySlotId, micOn: isMicOn, speaking: isMicOn });
       updateMicUI();
       renderUsers();
     }
@@ -695,11 +686,11 @@
       isMicOn = false;
       isSpeakingNow = false;
       if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = false);
-      if (members[myId]) {
-        members[myId].micOn = false;
-        members[myId].speaking = false;
+      if (members[mySlotId]) {
+        members[mySlotId].micOn = false;
+        members[mySlotId].speaking = false;
       }
-      sendSignal({ type: "status_update", userId: myId, micOn: false, speaking: false });
+      broadcastAll({ type: "status_update", userId: mySlotId, micOn: false, speaking: false });
       updateMicUI();
       renderUsers();
     }
@@ -722,8 +713,8 @@
           const active = (sum / data.length) > 14;
           if (active !== isSpeakingNow) {
             isSpeakingNow = active;
-            if (members[myId]) members[myId].speaking = active;
-            sendSignal({ type: "status_update", userId: myId, micOn: isMicOn, speaking: active });
+            if (members[mySlotId]) members[mySlotId].speaking = active;
+            broadcastAll({ type: "status_update", userId: mySlotId, micOn: isMicOn, speaking: active });
             renderUsers();
           }
         }, 250);
@@ -760,34 +751,23 @@
       }
     }
 
-    function refreshAudio() {
-      unlockAudio();
-      document.querySelectorAll("#audioContainer audio").forEach(a => a.play().catch(() => {}));
-      Object.keys(members).forEach(uid => {
-        if (uid !== myId && !mediaCalls[uid]) {
-          connectDirectToPeer(uid);
-        }
-      });
-      alert("Ovoz aloqasi yangilandi!");
-    }
-
     function toggleGlobalMute() {
       if (!isAdmin) return;
       isGlobalMuted = !isGlobalMuted;
       updateMicUI();
-      sendSignal({ type: "global_mute", muted: isGlobalMuted });
+      broadcastAll({ type: "global_mute", muted: isGlobalMuted });
     }
 
     function muteUser(targetId) {
       if (!isAdmin) return;
-      sendSignal({ type: "force_mute", targetId });
+      broadcastAll({ type: "force_mute", targetId });
     }
 
     function kickUser(targetId) {
       if (!isAdmin) return;
       delete members[targetId];
       closeMedia(targetId);
-      sendSignal({ type: "kick_user", targetId });
+      broadcastAll({ type: "kick_user", targetId });
       renderUsers();
     }
 
@@ -798,7 +778,7 @@
       if (dev) bannedDevices[dev] = true;
       delete members[targetId];
       closeMedia(targetId);
-      sendSignal({ type: "ban_user", targetId, targetDevice: dev });
+      broadcastAll({ type: "ban_user", targetId, targetDevice: dev });
       renderUsers();
     }
 
@@ -817,12 +797,13 @@
 
         const letter = (u.name || "?")[0].toUpperCase();
         const badge = u.isAdmin ? `<span class="admin-tag">👑 ADMIN</span>` : "";
+        const isMeTag = (u.id === mySlotId) ? ` <span style="color:#7f91a4;font-size:11px;">(Siz)</span>` : "";
         let status = "🎧 Tinglamoqda";
         if (u.speaking) status = "🎙️ Gapirmoqda...";
         else if (u.micOn) status = "🟢 Mikrofon yoniq";
 
         let adminBtns = "";
-        if (isAdmin && u.id !== myId) {
+        if (isAdmin && u.id !== mySlotId) {
           adminBtns = `
             <button class="mini-btn btn-mute-user" onclick="muteUser('${u.id}')">O‘chirish</button>
             <button class="mini-btn btn-kick-user" onclick="kickUser('${u.id}')">Chiqarish</button>
@@ -834,7 +815,7 @@
           <div class="user-left">
             <div class="avatar ${u.isAdmin ? "admin-av" : ""}">${letter}</div>
             <div class="user-meta">
-              <div class="user-name">${escapeHtml(u.name)} ${badge}</div>
+              <div class="user-name">${escapeHtml(u.name)}${isMeTag} ${badge}</div>
               <div class="user-status">${status}</div>
             </div>
           </div>
@@ -849,6 +830,7 @@
     }
 
     window.addEventListener("beforeunload", () => {
+      broadcastAll({ type: "user_left", userId: mySlotId });
       if (peer) peer.destroy();
     });
   </script>
